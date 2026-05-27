@@ -32,6 +32,53 @@ type WakaTimeStatusBarResponse = {
   };
 };
 
+export function getWakaTimeOperatingSystem(
+  os: string | undefined,
+  xpcomAbi: string | undefined,
+): string {
+  const normalizedOS = normalizeOperatingSystem(os);
+  const normalizedArch = normalizeArchitecture(xpcomAbi);
+
+  if (normalizedOS && normalizedArch) {
+    return `${normalizedOS}-${normalizedArch}`;
+  }
+
+  return normalizedOS || "unknown";
+}
+
+function normalizeOperatingSystem(os: string | undefined): string | undefined {
+  switch (os?.trim().toUpperCase()) {
+    case "DARWIN":
+      return "darwin";
+    case "LINUX":
+      return "linux";
+    case "WINNT":
+      return "windows";
+    default:
+      return undefined;
+  }
+}
+
+function normalizeArchitecture(
+  xpcomAbi: string | undefined,
+): string | undefined {
+  const arch = xpcomAbi?.split("-")[0]?.trim().toLowerCase();
+  switch (arch) {
+    case "x86_64":
+    case "amd64":
+      return "x86_64";
+    case "aarch64":
+    case "arm64":
+      return "arm64";
+    case "i386":
+    case "i686":
+    case "x86":
+      return "x86";
+    default:
+      return undefined;
+  }
+}
+
 export class WakaTimeClient {
   private apiKey?: string;
   private hostname?: string;
@@ -199,9 +246,10 @@ export class WakaTimeClient {
 
   private getOperatingSystem(): string {
     try {
-      const os = Services.appinfo.OS || "unknown";
-      const arch = Services.appinfo.XPCOMABI?.split("-").pop() || "unknown";
-      return `${os.toLowerCase()}-${arch.toLowerCase()}`;
+      return getWakaTimeOperatingSystem(
+        Services.appinfo.OS,
+        Services.appinfo.XPCOMABI,
+      );
     } catch (e) {
       ztoolkit.log("Unable to resolve operating system", e);
       return "unknown";
