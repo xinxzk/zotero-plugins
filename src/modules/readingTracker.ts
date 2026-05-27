@@ -6,6 +6,26 @@ type ReaderContext = {
   project: string;
 };
 
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+type ReadingActivityState = {
+  isZoteroActive: boolean;
+  idleMilliseconds?: number;
+  idleTimeoutMilliseconds?: number;
+};
+
+export function shouldTrackReadingActivity({
+  isZoteroActive,
+  idleMilliseconds,
+  idleTimeoutMilliseconds = IDLE_TIMEOUT_MS,
+}: ReadingActivityState): boolean {
+  return (
+    isZoteroActive &&
+    (idleMilliseconds === undefined ||
+      idleMilliseconds < idleTimeoutMilliseconds)
+  );
+}
+
 export class ReadingTracker {
   private client = new WakaTimeClient();
   private current?: ReaderContext;
@@ -74,6 +94,21 @@ export class ReadingTracker {
     }
   }
 
+  updateActivityState(): void {
+    if (!this.current) {
+      return;
+    }
+
+    if (this.isReadingActivityActive()) {
+      this.resumeActiveTime();
+      void this.sendCurrentHeartbeat();
+      return;
+    }
+
+    this.pauseActiveTime();
+    addon.hooks.syncToolbarButtons();
+  }
+
   getReadingSeconds(): number {
     this.resetDailyTimeIfNeeded();
     return Math.floor(
@@ -83,10 +118,12 @@ export class ReadingTracker {
 
   private start(context: ReaderContext): void {
     const interval = this.getHeartbeatInterval();
-    if (!this.current) {
-      this.activeStartedAt = Date.now();
-    }
     this.current = context;
+    if (this.isReadingActivityActive()) {
+      this.resumeActiveTime();
+    } else {
+      this.pauseActiveTime();
+    }
 
     if (this.timerID !== undefined) {
       clearInterval(this.timerID);
@@ -111,6 +148,13 @@ export class ReadingTracker {
       return;
     }
 
+    if (!this.isReadingActivityActive()) {
+      this.pauseActiveTime();
+      addon.hooks.syncToolbarButtons();
+      return;
+    }
+
+    this.resumeActiveTime();
     await this.client.sendHeartbeat({
       entity: this.current.entity,
       type: "app",
@@ -214,6 +258,17 @@ export class ReadingTracker {
     return Math.max(30, interval);
   }
 
+  private resumeActiveTime(): void {
+    if (!this.current || this.activeStartedAt) {
+      return;
+    }
+    this.activeStartedAt = Date.now();
+  }
+
+  private pauseActiveTime(): void {
+    this.flushActiveTime();
+  }
+
   private flushActiveTime(): void {
     this.resetDailyTimeIfNeeded();
     this.todaySeconds += this.getActiveSeconds();
@@ -256,7 +311,50 @@ export class ReadingTracker {
 
     this.remoteTodaySeconds = Math.max(todaySeconds, displayedSeconds);
     this.todaySeconds = 0;
-    this.activeStartedAt = this.current ? Date.now() : undefined;
+    this.activeStartedAt =
+      this.current && this.isReadingActivityActive() ? Date.now() : undefined;
     addon.hooks.syncToolbarButtons();
+  }
+
+  private isReadingActivityActive(): boolean {
+    return shouldTrackReadingActivity({
+      isZoteroActive: this.isZoteroMainWindowActive(),
+      idleMilliseconds: this.getIdleMilliseconds(),
+    });
+  }
+
+  private isZoteroMainWindowActive(): boolean {
+    try {
+      const activeWindow = Services.focus.activeWindow as Window | undefined;
+      if (!activeWindow) {
+        return false;
+      }
+
+      const activeTopWindow = activeWindow.top ?? activeWindow;
+      return Zotero.getMainWindows().some(
+        (win) =>
+          win === activeWindow ||
+          win === activeTopWindow ||
+          win.document.hasFocus(),
+      );
+    } catch (e) {
+      ztoolkit.log("Unable to resolve Zotero window focus state", e);
+      return true;
+    }
+  }
+
+  private getIdleMilliseconds(): number | undefined {
+    try {
+      const classes = Components.classes as Record<string, any>;
+      const idleService = classes[
+        "@mozilla.org/widget/useridleservice;1"
+      ].getService(
+        Components.interfaces.nsIUserIdleService,
+      ) as nsIUserIdleService;
+      return idleService.idleTime;
+    } catch (e) {
+      ztoolkit.log("Unable to resolve user idle time", e);
+      return undefined;
+    }
   }
 }

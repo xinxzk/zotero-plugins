@@ -37,16 +37,22 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   );
 
   registerStyleSheet(win);
+  registerActivityListeners(win);
   syncToolbarButton(win);
 
   ztoolkit.log("Zotero WakaTime main window loaded", win.location.href);
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
+  unregisterActivityListeners(win);
   removeToolbarButton(win);
   ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();
   ztoolkit.log("Zotero WakaTime main window unloaded", win.location.href);
+}
+
+function onActivityStateChanged(): void {
+  addon.data.tracker?.updateActivityState();
 }
 
 function onShutdown(): void {
@@ -178,6 +184,16 @@ function registerStyleSheet(win: Window): void {
     `chrome://${addon.data.config.addonRef}/content/zoteroPane.css`,
   );
   doc.documentElement?.appendChild(styles);
+}
+
+function registerActivityListeners(win: Window): void {
+  win.addEventListener("focus", onActivityStateChanged, true);
+  win.addEventListener("blur", onActivityStateChanged, true);
+}
+
+function unregisterActivityListeners(win: Window): void {
+  win.removeEventListener("focus", onActivityStateChanged, true);
+  win.removeEventListener("blur", onActivityStateChanged, true);
 }
 
 function syncToolbarButton(win: Window): void {
